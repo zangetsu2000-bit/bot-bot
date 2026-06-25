@@ -26,7 +26,7 @@ router.get("/status", (_req, res) => {
       border-radius: 16px;
       padding: 40px;
       text-align: center;
-      width: 320px;
+      width: 340px;
       box-shadow: 0 8px 32px rgba(0,0,0,0.4);
     }
     .icon { font-size: 56px; margin-bottom: 16px; }
@@ -36,27 +36,39 @@ router.get("/status", (_req, res) => {
       padding: 14px;
       border-radius: 10px;
       font-size: 15px;
-      min-height: 50px;
+      min-height: 60px;
       display: flex;
       align-items: center;
       justify-content: center;
       background: #0f3460;
+      line-height: 1.6;
     }
+    .buttons { display: flex; gap: 10px; }
     button {
       background: #e94560;
       color: #fff;
       border: none;
-      padding: 14px 36px;
+      padding: 14px;
       border-radius: 10px;
-      font-size: 16px;
+      font-size: 15px;
       cursor: pointer;
       transition: background 0.2s;
-      width: 100%;
+      flex: 1;
     }
     button:hover { background: #c73652; }
     button:disabled { background: #555; cursor: not-allowed; }
+    #toggleBtn { background: #0f3460; font-size: 13px; }
+    #toggleBtn:hover { background: #1a4a80; }
+    #toggleBtn.active { background: #1a5c2e; }
+    #toggleBtn.active:hover { background: #236b38; }
     .ok { color: #4ade80; }
     .err { color: #f87171; }
+    .countdown {
+      margin-top: 12px;
+      font-size: 12px;
+      color: #888;
+      min-height: 18px;
+    }
   </style>
 </head>
 <body>
@@ -64,14 +76,21 @@ router.get("/status", (_req, res) => {
     <div class="icon">🤖</div>
     <h1>Статус бота</h1>
     <div class="result" id="result">Нажми кнопку для проверки</div>
-    <button id="btn" onclick="check()">Проверить</button>
+    <div class="buttons">
+      <button id="btn" onclick="check()">Проверить</button>
+      <button id="toggleBtn" onclick="toggleAuto()">🔄 Авто: выкл</button>
+    </div>
+    <div class="countdown" id="countdown"></div>
   </div>
   <script>
+    let autoTimer = null;
+    let countdownTimer = null;
+    let nextIn = 30;
+
     async function check() {
       const btn = document.getElementById('btn');
       const result = document.getElementById('result');
       btn.disabled = true;
-      btn.textContent = 'Проверяю...';
       result.className = 'result';
       result.textContent = '⏳ Проверяю...';
       try {
@@ -92,7 +111,32 @@ router.get("/status", (_req, res) => {
         result.innerHTML = '<span class="err">❌ Ошибка соединения</span>';
       }
       btn.disabled = false;
-      btn.textContent = 'Проверить снова';
+    }
+
+    function toggleAuto() {
+      const toggleBtn = document.getElementById('toggleBtn');
+      const countdown = document.getElementById('countdown');
+      if (autoTimer) {
+        clearInterval(autoTimer);
+        clearInterval(countdownTimer);
+        autoTimer = null;
+        countdownTimer = null;
+        toggleBtn.textContent = '🔄 Авто: выкл';
+        toggleBtn.classList.remove('active');
+        countdown.textContent = '';
+      } else {
+        check();
+        nextIn = 30;
+        autoTimer = setInterval(() => { check(); nextIn = 30; }, 30000);
+        countdownTimer = setInterval(() => {
+          nextIn--;
+          countdown.textContent = 'Следующая проверка через ' + nextIn + ' сек';
+          if (nextIn <= 0) nextIn = 30;
+        }, 1000);
+        toggleBtn.textContent = '⏸ Авто: вкл';
+        toggleBtn.classList.add('active');
+        countdown.textContent = 'Следующая проверка через 30 сек';
+      }
     }
   </script>
 </body>
