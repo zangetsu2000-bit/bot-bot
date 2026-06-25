@@ -105,9 +105,39 @@ const commands = [
     ),
 
   new SlashCommandBuilder()
+    .setName("top")
+    .setDescription("Рейтинг богатейших игроков (топ-10)"),
+
+  new SlashCommandBuilder()
     .setName("help")
     .setDescription("Показать список команд"),
 ].map((c) => c.toJSON());
+
+async function handleTop(interaction: ChatInputCommandInteraction): Promise<void> {
+  const balances = loadBalances();
+  const sorted = Object.entries(balances)
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 10);
+
+  if (sorted.length === 0) {
+    await interaction.reply({ content: "📭 Пока нет данных о балансах.", ephemeral: true });
+    return;
+  }
+
+  const medals = ["🥇", "🥈", "🥉"];
+  const lines = sorted.map(([userId, coins], i) => {
+    const medal = medals[i] ?? `**${i + 1}.**`;
+    return `${medal} <@${userId}> — **${coins}** монет`;
+  });
+
+  const embed = new EmbedBuilder()
+    .setTitle("🏆 Рейтинг богатейших игроков")
+    .setDescription(lines.join("\n"))
+    .setColor(0xf1c40f)
+    .setFooter({ text: `Всего игроков: ${Object.keys(balances).length}` });
+
+  await interaction.reply({ embeds: [embed] });
+}
 
 async function handleGive(interaction: ChatInputCommandInteraction): Promise<void> {
   const target = interaction.options.getUser("игрок", true);
@@ -264,6 +294,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/daily` — ежедневное пополнение (+500 монет)",
         "`/slot <ставка>` — сыграть в слоты",
         "`/give <игрок> <сумма>` — выдать монеты (только админы)",
+        "`/top` — рейтинг богатейших игроков",
         "`/help` — показать это меню",
       ].join("\n")
     )
@@ -321,6 +352,8 @@ export function startBot(): void {
         await handleDaily(interaction);
       } else if (interaction.commandName === "give") {
         await handleGive(interaction);
+      } else if (interaction.commandName === "top") {
+        await handleTop(interaction);
       } else if (interaction.commandName === "help") {
         await handleHelp(interaction);
       }
