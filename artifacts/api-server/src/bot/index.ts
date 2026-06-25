@@ -7,6 +7,7 @@ import {
   Routes,
   SlashCommandBuilder,
   ChatInputCommandInteraction,
+  PermissionFlagsBits,
 } from "discord.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -90,9 +91,53 @@ const commands = [
     .setDescription(`Получить ежедневное пополнение баланса (+${DAILY_AMOUNT} монет)`),
 
   new SlashCommandBuilder()
+    .setName("give")
+    .setDescription("Выдать монеты игроку (только для администраторов)")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addUserOption((opt) =>
+      opt.setName("игрок").setDescription("Кому выдать монеты").setRequired(true)
+    )
+    .addIntegerOption((opt) =>
+      opt
+        .setName("сумма")
+        .setDescription("Количество монет (можно отрицательное для снятия)")
+        .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
     .setName("help")
     .setDescription("Показать список команд"),
 ].map((c) => c.toJSON());
+
+async function handleGive(interaction: ChatInputCommandInteraction): Promise<void> {
+  const target = interaction.options.getUser("игрок", true);
+  const amount = interaction.options.getInteger("сумма", true);
+
+  if (target.bot) {
+    await interaction.reply({ content: "❌ Нельзя выдавать монеты ботам.", ephemeral: true });
+    return;
+  }
+
+  const currentBal = getBalance(target.id);
+  const newBal = Math.max(0, currentBal + amount);
+  setBalance(target.id, newBal);
+
+  const action = amount >= 0 ? `+${amount}` : `${amount}`;
+  const color = amount >= 0 ? 0x2ecc71 : 0xe74c3c;
+  const icon = amount >= 0 ? "➕" : "➖";
+
+  const embed = new EmbedBuilder()
+    .setTitle(`${icon} Баланс изменён`)
+    .setDescription(
+      `Игрок: <@${target.id}>\n` +
+      `Изменение: **${action}** монет\n` +
+      `Новый баланс: **${newBal}** монет`
+    )
+    .setFooter({ text: `Выдал: ${interaction.user.username}` })
+    .setColor(color);
+
+  await interaction.reply({ embeds: [embed] });
+}
 
 async function handleBalance(interaction: ChatInputCommandInteraction): Promise<void> {
   const bal = getBalance(interaction.user.id);
@@ -218,6 +263,7 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
         "`/balance` — проверить баланс",
         "`/daily` — ежедневное пополнение (+500 монет)",
         "`/slot <ставка>` — сыграть в слоты",
+        "`/give <игрок> <сумма>` — выдать монеты (только админы)",
         "`/help` — показать это меню",
       ].join("\n")
     )
@@ -273,6 +319,8 @@ export function startBot(): void {
         await handleSlot(interaction);
       } else if (interaction.commandName === "daily") {
         await handleDaily(interaction);
+      } else if (interaction.commandName === "give") {
+        await handleGive(interaction);
       } else if (interaction.commandName === "help") {
         await handleHelp(interaction);
       }
