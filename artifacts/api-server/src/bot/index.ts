@@ -13,8 +13,11 @@ import path from "node:path";
 import { logger } from "../lib/logger";
 
 const BALANCE_FILE = path.resolve("./balances.json");
+const DAILY_FILE = path.resolve("./daily.json");
 const MIN_BET = 1;
 const START_BALANCE = 1000;
+const DAILY_AMOUNT = 500;
+const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const SYMBOLS = ["🍒", "🍋", "🍊", "🍇", "🔔", "💎", "7️⃣"];
 
 function loadBalances(): Record<string, number> {
@@ -33,6 +36,25 @@ function saveBalances(balances: Record<string, number>): void {
     fs.writeFileSync(BALANCE_FILE, JSON.stringify(balances, null, 4), "utf-8");
   } catch {
     logger.error("Не удалось сохранить balances.json");
+  }
+}
+
+function loadDaily(): Record<string, number> {
+  try {
+    if (fs.existsSync(DAILY_FILE)) {
+      return JSON.parse(fs.readFileSync(DAILY_FILE, "utf-8")) as Record<string, number>;
+    }
+  } catch {
+    logger.error("Не удалось загрузить daily.json");
+  }
+  return {};
+}
+
+function saveDaily(daily: Record<string, number>): void {
+  try {
+    fs.writeFileSync(DAILY_FILE, JSON.stringify(daily, null, 4), "utf-8");
+  } catch {
+    logger.error("Не удалось сохранить daily.json");
   }
 }
 
@@ -64,6 +86,10 @@ const commands = [
     ),
 
   new SlashCommandBuilder()
+    .setName("daily")
+    .setDescription(`Получить ежедневное пополнение баланса (+${DAILY_AMOUNT} монет)`),
+
+  new SlashCommandBuilder()
     .setName("help")
     .setDescription("Показать список команд"),
 ].map((c) => c.toJSON());
@@ -77,6 +103,44 @@ async function handleBalance(interaction: ChatInputCommandInteraction): Promise<
   await interaction.reply({ embeds: [embed] });
 }
 
+async function handleDaily(interaction: ChatInputCommandInteraction): Promise<void> {
+  const userId = interaction.user.id;
+  const daily = loadDaily();
+  const lastClaim = daily[userId] ?? 0;
+  const now = Date.now();
+  const remaining = lastClaim + DAILY_COOLDOWN_MS - now;
+
+  if (remaining > 0) {
+    const hours = Math.floor(remaining / (1000 * 60 * 60));
+    const minutes = Math.floor((remaining % (1000 * 60 * 60)) / (1000 * 60));
+    const embed = new EmbedBuilder()
+      .setTitle("⏳ Ежедневный бонус")
+      .setDescription(
+        `Вы уже получили бонус сегодня.\n` +
+        `Следующий доступен через **${hours} ч ${minutes} мин**.`
+      )
+      .setColor(0x95a5a6);
+    await interaction.reply({ embeds: [embed], ephemeral: true });
+    return;
+  }
+
+  const bal = getBalance(userId);
+  const newBal = bal + DAILY_AMOUNT;
+  setBalance(userId, newBal);
+  daily[userId] = now;
+  saveDaily(daily);
+
+  const embed = new EmbedBuilder()
+    .setTitle("🎁 Ежедневный бонус получен!")
+    .setDescription(
+      `Вы получили **+${DAILY_AMOUNT}** монет!\n` +
+      `💰 Ваш баланс: **${newBal}** монет.`
+    )
+    .setFooter({ text: "Возвращайтесь завтра за новым бонусом!" })
+    .setColor(0x9b59b6);
+  await interaction.reply({ embeds: [embed] });
+}
+
 async function handleSlot(interaction: ChatInputCommandInteraction): Promise<void> {
   const bet = interaction.options.getInteger("ставка", true);
   const userId = interaction.user.id;
@@ -84,7 +148,7 @@ async function handleSlot(interaction: ChatInputCommandInteraction): Promise<voi
 
   if (bet > bal) {
     await interaction.reply({
-      content: `❌ Недостаточно средств. Ваш баланс: **${bal}** монет.`,
+      content: `❌ Недостаточно средств. Ваш баланс: **${bal}** монет.\nПолучите бесплатные монеты командой \`/daily\`.`,
       ephemeral: true,
     });
     return;
@@ -152,12 +216,13 @@ async function handleHelp(interaction: ChatInputCommandInteraction): Promise<voi
     .setDescription(
       [
         "`/balance` — проверить баланс",
+        "`/daily` — ежедневное пополнение (+500 монет)",
         "`/slot <ставка>` — сыграть в слоты",
         "`/help` — показать это меню",
       ].join("\n")
     )
     .addFields({
-      name: "Шансы",
+      name: "Шансы слотов",
       value:
         "🟡 **Джекпот** (3 одинаковых) — выигрыш ×2 — шанс 40%\n" +
         "🟠 **Два одинаковых** — потеря ставки — шанс 30%\n" +
@@ -196,6 +261,8 @@ export function startBot(): void {
         await handleBalance(interaction);
       } else if (interaction.commandName === "slot") {
         await handleSlot(interaction);
+      } else if (interaction.commandName === "daily") {
+        await handleDaily(interaction);
       } else if (interaction.commandName === "help") {
         await handleHelp(interaction);
       }
