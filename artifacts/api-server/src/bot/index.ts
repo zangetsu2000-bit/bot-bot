@@ -246,8 +246,18 @@ export function startBot(): void {
 
     const rest = new REST().setToken(token);
     try {
+      // Register globally (takes up to 1 hour to propagate for new guilds)
       await rest.put(Routes.applicationCommands(c.user.id), { body: commands });
       logger.info("Слэш-команды зарегистрированы глобально");
+
+      // Also register per-guild immediately (instant effect)
+      const guildIds = c.guilds.cache.map((g) => g.id);
+      await Promise.all(
+        guildIds.map((guildId) =>
+          rest.put(Routes.applicationGuildCommands(c.user.id, guildId), { body: commands })
+        )
+      );
+      logger.info({ guilds: guildIds.length }, "Слэш-команды зарегистрированы на серверах");
     } catch (err) {
       logger.error({ err }, "Ошибка при регистрации команд");
     }
