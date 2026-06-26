@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: ludka-bot
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: npm install -g pnpm@latest && pnpm install --frozen-lockfile=false && pnpm --filter @workspace/api-server run build
+    startCommand: cd artifacts/api-server && node --enable-source-maps dist/index.mjs
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: PORT
+        generateValue: false
