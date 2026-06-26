@@ -1,0 +1,8 @@
+[build]
+builder = "nixpacks"
+buildCommand = "npm install -g pnpm@latest && pnpm install --frozen-lockfile=false && pnpm --filter @workspace/api-server run build"
+
+[deploy]
+startCommand = "cd artifacts/api-server && node --enable-source-maps dist/index.mjs"
+restartPolicyType = "on_failure"
+restartPolicyMaxRetries = 10
