@@ -9,65 +9,38 @@ import {
   ChatInputCommandInteraction,
   PermissionFlagsBits,
 } from "discord.js";
-import fs from "node:fs";
-import path from "node:path";
+import { db, balancesTable, dailyTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
 import { logger } from "../lib/logger";
 
-const BALANCE_FILE = path.resolve("./balances.json");
-const DAILY_FILE = path.resolve("./daily.json");
 const MIN_BET = 1;
 const START_BALANCE = 1000;
 const DAILY_AMOUNT = 500;
 const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const SYMBOLS = ["🍒", "🍋", "🍊", "🍇", "🔔", "💎", "7️⃣"];
 
-function loadBalances(): Record<string, number> {
-  try {
-    if (fs.existsSync(BALANCE_FILE)) {
-      return JSON.parse(fs.readFileSync(BALANCE_FILE, "utf-8")) as Record<string, number>;
-    }
-  } catch {
-    logger.error("Не удалось загрузить balances.json");
-  }
-  return {};
+async function getBalance(userId: string): Promise<number> {
+  const row = await db.select().from(balancesTable).where(eq(balancesTable.userId, userId)).limit(1);
+  return row[0]?.balance ?? START_BALANCE;
 }
 
-function saveBalances(balances: Record<string, number>): void {
-  try {
-    fs.writeFileSync(BALANCE_FILE, JSON.stringify(balances, null, 4), "utf-8");
-  } catch {
-    logger.error("Не удалось сохранить balances.json");
-  }
+async function setBalance(userId: string, amount: number): Promise<void> {
+  await db
+    .insert(balancesTable)
+    .values({ userId, balance: amount })
+    .onConflictDoUpdate({ target: balancesTable.userId, set: { balance: amount } });
 }
 
-function loadDaily(): Record<string, number> {
-  try {
-    if (fs.existsSync(DAILY_FILE)) {
-      return JSON.parse(fs.readFileSync(DAILY_FILE, "utf-8")) as Record<string, number>;
-    }
-  } catch {
-    logger.error("Не удалось загрузить daily.json");
-  }
-  return {};
+async function getLastClaim(userId: string): Promise<number> {
+  const row = await db.select().from(dailyTable).where(eq(dailyTable.userId, userId)).limit(1);
+  return row[0]?.lastClaim ?? 0;
 }
 
-function saveDaily(daily: Record<string, number>): void {
-  try {
-    fs.writeFileSync(DAILY_FILE, JSON.stringify(daily, null, 4), "utf-8");
-  } catch {
-    logger.error("Не удалось сохранить daily.json");
-  }
-}
-
-function getBalance(userId: string): number {
-  const balances = loadBalances();
-  return balances[userId] ?? START_BALANCE;
-}
-
-function setBalance(userId: string, amount: number): void {
-  const balances = loadBalances();
-  balances[userId] = amount;
-  saveBalances(balances);
+async function setLastClaim(userId: string, timestamp: number): Promise<void> {
+  await db
+    .insert(dailyTable)
+    .values({ userId, lastClaim: timestamp })
+    .onConflictDoUpdate({ target: dailyTable.userId, set: { lastClaim: timestamp } });
 }
 
 const commands = [
@@ -114,10 +87,13 @@ const commands = [
 ].map((c) => c.toJSON());
 
 async function handleTop(interaction: ChatInputCommandInteraction): Promise<void> {
-  const balances = loadBalances();
-  const sorted = Object.entries(balances)
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 10);
+  const rows = await db
+    .select()
+    .from(balancesTable)
+    .orderBy(balancesTable.balance)
+    .limit(10);
+
+  const sorted = rows.sort((a, b) => b.balance - a.balance);
 
   if (sorted.length === 0) {
     await interaction.reply({ content: "📭 Пока нет данных о балансах.", ephemeral: true });
@@ -125,16 +101,16 @@ async function handleTop(interaction: ChatInputCommandInteraction): Promise<void
   }
 
   const medals = ["🥇", "🥈", "🥉"];
-  const lines = sorted.map(([userId, coins], i) => {
+  const lines = sorted.map(({ userId, balance }, i) => {
     const medal = medals[i] ?? `**${i + 1}.**`;
-    return `${medal} <@${userId}> — **${coins}** монет`;
+    return `${medal} <@${userId}> — **${balance}** монет`;
   });
 
   const embed = new EmbedBuilder()
     .setTitle("🏆 Рейтинг богатейших игроков")
     .setDescription(lines.join("\n"))
     .setColor(0xf1c40f)
-    .setFooter({ text: `Всего игроков: ${Object.keys(balances).length}` });
+    .setFooter({ text: `Всего игроков: ${sorted.length}` });
 
   await interaction.reply({ embeds: [embed] });
 }
@@ -148,9 +124,9 @@ async function handleGive(interaction: ChatInputCommandInteraction): Promise<voi
     return;
   }
 
-  const currentBal = getBalance(target.id);
+  const currentBal = await getBalance(target.id);
   const newBal = Math.max(0, currentBal + amount);
-  setBalance(target.id, newBal);
+  await setBalance(target.id, newBal);
 
   const action = amount >= 0 ? `+${amount}` : `${amount}`;
   const color = amount >= 0 ? 0x2ecc71 : 0xe74c3c;
@@ -170,7 +146,7 @@ async function handleGive(interaction: ChatInputCommandInteraction): Promise<voi
 }
 
 async function handleBalance(interaction: ChatInputCommandInteraction): Promise<void> {
-  const bal = getBalance(interaction.user.id);
+  const bal = await getBalance(interaction.user.id);
   const embed = new EmbedBuilder()
     .setTitle("💰 Ваш баланс")
     .setDescription(`У вас **${bal}** монет.`)
@@ -180,8 +156,7 @@ async function handleBalance(interaction: ChatInputCommandInteraction): Promise<
 
 async function handleDaily(interaction: ChatInputCommandInteraction): Promise<void> {
   const userId = interaction.user.id;
-  const daily = loadDaily();
-  const lastClaim = daily[userId] ?? 0;
+  const lastClaim = await getLastClaim(userId);
   const now = Date.now();
   const remaining = lastClaim + DAILY_COOLDOWN_MS - now;
 
@@ -199,11 +174,10 @@ async function handleDaily(interaction: ChatInputCommandInteraction): Promise<vo
     return;
   }
 
-  const bal = getBalance(userId);
+  const bal = await getBalance(userId);
   const newBal = bal + DAILY_AMOUNT;
-  setBalance(userId, newBal);
-  daily[userId] = now;
-  saveDaily(daily);
+  await setBalance(userId, newBal);
+  await setLastClaim(userId, now);
 
   const embed = new EmbedBuilder()
     .setTitle("🎁 Ежедневный бонус получен!")
@@ -219,7 +193,7 @@ async function handleDaily(interaction: ChatInputCommandInteraction): Promise<vo
 async function handleSlot(interaction: ChatInputCommandInteraction): Promise<void> {
   const bet = interaction.options.getInteger("ставка", true);
   const userId = interaction.user.id;
-  const bal = getBalance(userId);
+  const bal = await getBalance(userId);
 
   if (bet > bal) {
     await interaction.reply({
@@ -279,7 +253,7 @@ async function handleSlot(interaction: ChatInputCommandInteraction): Promise<voi
     color = 0xe74c3c;
   }
 
-  setBalance(userId, newBal);
+  await setBalance(userId, newBal);
 
   const embed = new EmbedBuilder().setTitle(title).setDescription(desc).setColor(color);
   await interaction.editReply({ content: "", embeds: [embed] });
@@ -323,11 +297,9 @@ export function startBot(): void {
 
     const rest = new REST().setToken(token);
     try {
-      // Register globally (takes up to 1 hour to propagate for new guilds)
       await rest.put(Routes.applicationCommands(c.user.id), { body: commands });
       logger.info("Слэш-команды зарегистрированы глобально");
 
-      // Also register per-guild immediately (instant effect)
       const guildIds = c.guilds.cache.map((g) => g.id);
       await Promise.all(
         guildIds.map((guildId) =>
